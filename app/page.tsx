@@ -1,69 +1,133 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Answer, QUESTIONS } from "@/lib/questions";
+import { RiskBandInfo, Gap } from "@/lib/scoring";
+import { QuestionCard } from "@/components/QuestionCard";
+import { ProgressBar } from "@/components/ProgressBar";
+import { ResultsView } from "@/components/ResultsView";
+
+interface ScoreResponse {
+  sessionId: string;
+  normalizedScore: number;
+  riskBand: RiskBandInfo;
+  topGaps: Gap[];
+}
+
+function ScorecardApp() {
+  const searchParams = useSearchParams();
+  const utmSource = searchParams.get("utm_source") ?? undefined;
+
+  const [answers, setAnswers] = useState<Record<string, Answer>>({});
+  const [index, setIndex] = useState(0);
+  const [phase, setPhase] = useState<"quiz" | "submitting" | "results" | "error">("quiz");
+  const [result, setResult] = useState<ScoreResponse | null>(null);
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const currentQuestion = QUESTIONS[index];
+  const siteUrl = typeof window !== "undefined" ? window.location.origin : "";
+
+  async function submit(finalAnswers: Record<string, Answer>) {
+    setPhase("submitting");
+    try {
+      const res = await fetch("/api/score", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ answers: finalAnswers, utmSource }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || "Something went wrong scoring your answers.");
+      }
+      const data: ScoreResponse = await res.json();
+      setResult(data);
+      setPhase("results");
+    } catch (err) {
+      setErrorMessage((err as Error).message);
+      setPhase("error");
+    }
+  }
+
+  function handleAnswer(answer: Answer) {
+    const updated = { ...answers, [currentQuestion.id]: answer };
+    setAnswers(updated);
+
+    if (index + 1 < QUESTIONS.length) {
+      setIndex(index + 1);
+    } else {
+      submit(updated);
+    }
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+    <main className="flex-1 flex flex-col items-center px-6 py-16">
+      <div className="w-full max-w-2xl">
+        <header className="mb-10 text-center">
+          <h1 className="font-heading text-3xl md:text-4xl font-medium mb-3">Agent Governance Scorecard</h1>
+          <p className="text-foreground/60">
+            15 questions. Answer honestly -- this is a diagnostic, not a test you can fail your way past.
           </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+        </header>
+
+        {phase === "quiz" && (
+          <div className="flex flex-col gap-6">
+            <ProgressBar current={index + 1} total={QUESTIONS.length} />
+            <QuestionCard
+              question={currentQuestion}
+              index={index}
+              total={QUESTIONS.length}
+              selected={answers[currentQuestion.id] ?? null}
+              onAnswer={handleAnswer}
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+            {index > 0 && (
+              <button
+                type="button"
+                onClick={() => setIndex(index - 1)}
+                className="self-start text-sm text-foreground/50 hover:text-foreground/80 transition-colors"
+              >
+                &larr; Back
+              </button>
+            )}
+          </div>
+        )}
+
+        {phase === "submitting" && (
+          <div className="text-center py-20 text-foreground/60 font-mono text-sm">Scoring your answers...</div>
+        )}
+
+        {phase === "error" && (
+          <div className="text-center py-20">
+            <p className="text-red mb-4">{errorMessage}</p>
+            <button
+              type="button"
+              onClick={() => submit(answers)}
+              className="rounded-lg border border-border px-5 py-3 text-sm hover:border-primary/50 transition-colors"
+            >
+              Try again
+            </button>
+          </div>
+        )}
+
+        {phase === "results" && result && (
+          <ResultsView
+            sessionId={result.sessionId}
+            score={result.normalizedScore}
+            riskBand={result.riskBand}
+            topGaps={result.topGaps}
+            calendlyUrl={process.env.NEXT_PUBLIC_CALENDLY_URL || "[CALENDLY_URL]"}
+            siteUrl={siteUrl}
+          />
+        )}
+      </div>
+    </main>
+  );
+}
+
+export default function Page() {
+  return (
+    <Suspense fallback={null}>
+      <ScorecardApp />
+    </Suspense>
   );
 }

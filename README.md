@@ -1,36 +1,61 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Agent Governance Scorecard
 
-## Getting Started
+Phase 2B of the consulting delivery system. Public, no-login lead-gen tool
+-- 15 yes/partial/no questions on production AI agent governance, scored
+0-100, with a risk band, top-3-gaps callout, and two CTAs (book an audit
+call, download the full findings by email).
 
-First, run the development server:
+## Scoring
+
+Yes = 7 points, Partial = 3, No = 0. Max raw score 105, normalized to
+0-100. Risk bands: 85-100 Low, 70-84 Medium, 50-69 High, below 50
+Critical. All scoring logic lives in `lib/scoring.ts` -- pure functions,
+fully unit tested, no dependency on the API layer or a database to verify.
+
+## Running locally
 
 ```bash
+npm install
+cp .env.example .env.local   # fill in Supabase, Resend, Calendly, consulting URL
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Apply `supabase/migrations/001_scorecard_schema.sql` to your Supabase
+project before testing the score-submission flow end to end.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Testing
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm test
+```
 
-## Learn More
+## Design system
 
-To learn more about Next.js, take a look at the following resources:
+Follows THD Agentic Systems' base tokens (`app/globals.css`) -- background
+`#070910`, primary blue, amber/green reserved for actual status meaning.
+Space Grotesk for headings, IBM Plex Sans for body, JetBrains Mono for
+data/progress indicators. This tool's audience (VPs Engineering/Platform
+evaluating production AI governance) maps closest to Cloud Decoded's ICP,
+so the visual personality leans the same way: precise, high-density,
+command-center -- not a generic marketing-site quiz.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Known platform constraint
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+LinkedIn's share dialog does not support pre-filling post text via URL
+parameters (deprecated on their end, not a bug here) -- `LinkedInShareButton`
+copies the suggested caption to the clipboard and opens the share dialog so
+the visitor pastes it themselves, rather than silently building a link that
+looks like it should pre-fill text but won't.
 
-## Deploy on Vercel
+## Deployment
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Deploy to Vercel. Environment variables per `.env.example`. Domain:
+Kelvin assigns a subdomain; until then this runs on Vercel's own generated
+domain.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## NOVA integration notes
+
+None yet -- this is a standalone public lead-gen tool with no NOVA hooks.
+A future integration point would be surfacing new scorecard leads
+(`scorecard_sessions` with a non-null `email`) into NOVA's lead pipeline,
+matching Phase 8's marketing integration design -- not built in this phase.
