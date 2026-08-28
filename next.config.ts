@@ -1,19 +1,19 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // @react-pdf/renderer depends on pdfkit, which loads its standard font
-  // data (standard-fonts/*.cjs, plus a data/ and chunks/ subtree) via a
-  // dynamic require Next's automatic file tracing for serverless
-  // functions doesn't follow -- the deployed function was missing them
-  // and crashed with MODULE_NOT_FOUND on the first real request.
-  // Confirmed directly against a live Vercel deployment (checked the real
-  // installed package's file layout rather than guessing the extension --
-  // first guess was *.afm, the real files are *.cjs/*.mjs). Including the
-  // whole pdfkit/js subtree rather than enumerating exact files, since a
-  // second missing-file surprise from an incomplete glob isn't worth
-  // saving a few KB in the function bundle.
+  // pdfkit resolves its own internals (#standard-fonts/*, #fs, #zlib,
+  // #stream) through Node's package.json "imports" subpath feature --
+  // Next's static file tracing for serverless functions doesn't follow
+  // that indirection, so the deployed function was missing files and
+  // crashed with MODULE_NOT_FOUND on the first real request. Fixed
+  // incrementally against real, live Vercel errors, not guessed in one
+  // shot: first pass only included pdfkit/js/** (fixed the
+  // #standard-fonts/Helvetica crash), but pdfkit's own package.json
+  // imports map ALSO points #fs/#zlib/#stream at files under lib/ --
+  // narrower globs kept surfacing one missing subpath at a time.
+  // Including the whole package removes that whack-a-mole entirely.
   outputFileTracingIncludes: {
-    "/api/send-summary": ["./node_modules/pdfkit/js/**"],
+    "/api/send-summary": ["./node_modules/pdfkit/**"],
   },
 };
 
