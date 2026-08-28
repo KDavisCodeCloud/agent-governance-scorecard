@@ -1,28 +1,35 @@
-import PDFDocument from "pdfkit";
+import { jsPDF } from "jspdf";
 import { Gap, RiskBandInfo } from "./scoring";
 
-// Direct pdfkit imperative API, not @react-pdf/renderer. Real bug found
-// and root-caused, not guessed around: @react-pdf/renderer's custom
-// reconciler expects React elements created by its OWN resolved `react`
-// module instance, but JSX inside a Next.js Route Handler compiles
-// through Next's own internal React resolution for its server pipeline --
-// the two didn't agree on element identity, producing "Minified React
-// error #31: Objects are not valid as a React child" on every real
-// request (confirmed against a live Next dev server with a full,
-// non-minified stack trace pointing at the renderToBuffer(<Document/>)
-// call, not assumed from a GitHub issue). Rendering with pdfkit's
-// imperative API directly sidesteps the whole class of bug -- there's no
-// React reconciliation happening at all, so there's no element-identity
-// mismatch to have.
+// jsPDF, not pdfkit, not @react-pdf/renderer -- both of those were tried
+// first and both failed in real, root-caused ways on Vercel:
+//   - @react-pdf/renderer: a React element-identity conflict between
+//     Next's Route Handler JSX resolution and its custom reconciler
+//     ("Minified React error #31" on every request).
+//   - pdfkit: resolves its own internals via Node's package.json
+//     "imports" subpath feature (#standard-fonts/*, #fs, #zlib, #stream).
+//     Next's static file tracer doesn't correctly preserve whatever
+//     directory-nesting assumption that resolution needs -- broadening
+//     the traced file glob from js/** to the entire package still didn't
+//     fix it, which is what confirmed this is a structural tracer/
+//     "imports"-map incompatibility, not a missing-file problem globs
+//     could solve.
+// jsPDF has neither failure mode: it's pure JS with built-in vector
+// fonts, no filesystem access and no package.json "imports"/"exports"
+// subpath indirection for anything this PDF actually needs.
 
-const BAND_COLORS: Record<RiskBandInfo["band"], string> = {
-  low: "#15803d",
-  medium: "#b45309",
-  high: "#c2410c",
-  critical: "#b91c1c",
+const BAND_COLORS: Record<RiskBandInfo["band"], [number, number, number]> = {
+  low: [21, 128, 61],
+  medium: [180, 83, 9],
+  high: [194, 65, 12],
+  critical: [185, 28, 28],
 };
 
-export function renderSummaryPdf({
+const PAGE_WIDTH = 612; // US Letter, points
+const MARGIN = 50;
+const CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2;
+
+export async function renderSummaryPdf({
   score,
   riskBand,
   topGaps,
@@ -33,39 +40,73 @@ export function renderSummaryPdf({
   topGaps: Gap[];
   consultingUrl: string;
 }): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: "LETTER", margins: { top: 50, bottom: 50, left: 50, right: 50 } });
-    const chunks: Buffer[] = [];
-    doc.on("data", (chunk: Buffer) => chunks.push(chunk));
-    doc.on("end", () => resolve(Buffer.concat(chunks)));
-    doc.on("error", reject);
+  const doc = new jsPDF({ unit: "pt", format: "letter" });
+  let y = MARGIN;
 
-    doc.fontSize(20).fillColor("#000000").text("Agent Governance Scorecard", { align: "left" });
-    doc.fontSize(10).fillColor("#666666").text("THD Agentic Systems -- your results");
-    doc.moveDown(1.5);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(20);
+  doc.setTextColor(0, 0, 0);
+  doc.text("Agent Governance Scorecard", MARGIN, y);
+  y += 20;
 
-    doc.fontSize(28).fillColor("#000000").text(`${score}/100`, { continued: true });
-    doc.fontSize(14).fillColor(BAND_COLORS[riskBand.band]).text(`  ${riskBand.label}`);
-    doc.fontSize(11).fillColor("#333333").text(riskBand.summary);
-    doc.moveDown(1.5);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(10);
+  doc.setTextColor(100, 100, 100);
+  doc.text("THD Agentic Systems -- your results", MARGIN, y);
+  y += 35;
 
-    doc.fontSize(14).fillColor("#000000").text("Top gaps identified");
-    doc.moveDown(0.5);
-    for (const gap of topGaps) {
-      doc.fontSize(11).fillColor("#000000").text(gap.text, { continued: false });
-      doc.fontSize(10).fillColor("#333333").text(gap.consequence);
-      doc.moveDown(0.75);
-    }
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(28);
+  doc.setTextColor(0, 0, 0);
+  doc.text(`${score}/100`, MARGIN, y);
+  const scoreWidth = doc.getTextWidth(`${score}/100`);
 
-    doc.moveDown(0.5);
-    doc
-      .fontSize(10)
-      .fillColor("#000000")
-      .text(
-        `If you're deploying production AI agents and want these gaps closed, book a free 30-minute Architecture Audit: ${consultingUrl}`,
-        { align: "left" }
-      );
+  const [r, g, b] = BAND_COLORS[riskBand.band];
+  doc.setFontSize(14);
+  doc.setTextColor(r, g, b);
+  doc.text(riskBand.label, MARGIN + scoreWidth + 12, y - 4);
+  y += 20;
 
-    doc.end();
-  });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(11);
+  doc.setTextColor(51, 51, 51);
+  const summaryLines = doc.splitTextToSize(riskBand.summary, CONTENT_WIDTH);
+  doc.text(summaryLines, MARGIN, y);
+  y += summaryLines.length * 14 + 25;
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(14);
+  doc.setTextColor(0, 0, 0);
+  doc.text("Top gaps identified", MARGIN, y);
+  y += 20;
+
+  for (const gap of topGaps) {
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(0, 0, 0);
+    const questionLines = doc.splitTextToSize(gap.text, CONTENT_WIDTH);
+    doc.text(questionLines, MARGIN, y);
+    y += questionLines.length * 14 + 2;
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(10);
+    doc.setTextColor(51, 51, 51);
+    const consequenceLines = doc.splitTextToSize(gap.consequence, CONTENT_WIDTH);
+    doc.text(consequenceLines, MARGIN, y);
+    y += consequenceLines.length * 13 + 16;
+  }
+
+  y += 10;
+  doc.setFillColor(243, 244, 246);
+  const ctaText = `If you're deploying production AI agents and want these gaps closed, book a free 30-minute Architecture Audit: ${consultingUrl}`;
+  const ctaLines = doc.splitTextToSize(ctaText, CONTENT_WIDTH - 24);
+  const ctaBoxHeight = ctaLines.length * 14 + 24;
+  doc.rect(MARGIN, y, CONTENT_WIDTH, ctaBoxHeight, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(10);
+  doc.setTextColor(0, 0, 0);
+  doc.text(ctaLines, MARGIN + 12, y + 18);
+
+  const arrayBuffer = doc.output("arraybuffer");
+  return Buffer.from(arrayBuffer);
 }
