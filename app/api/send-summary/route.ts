@@ -81,5 +81,20 @@ export async function POST(request: NextRequest) {
     console.error(`Failed to record email on session ${body.sessionId}: ${updateError.message}`);
   }
 
+  // Feeds the private thd-consulting-platform's marketing/lead-capture
+  // service (Phase 8) -- same shared Supabase project, a separate table
+  // (consulting_lead_captures) this repo writes into but doesn't own or read
+  // back from. Best-effort: a failure here must never block the email
+  // the visitor actually asked for, which has already sent successfully
+  // by this point.
+  const { error: leadError } = await supabase.from("consulting_lead_captures").insert({
+    source: "scorecard",
+    email: body.email,
+    context: { score: session.score, risk_label: riskBand.label },
+  });
+  if (leadError) {
+    console.error(`Failed to record consulting_lead_captures row for session ${body.sessionId}: ${leadError.message}`);
+  }
+
   return NextResponse.json({ status: "sent" });
 }
