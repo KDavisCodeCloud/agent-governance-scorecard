@@ -64,29 +64,28 @@ export async function POST(request: NextRequest) {
   const consultingUrl = process.env.CONSULTING_URL || "[CONSULTING_URL]";
   const pdfBuffer = await renderSummaryPdf({ score: session.score, riskBand, topGaps: gaps, consultingUrl });
 
-  try {
-    await sendSummaryEmail({ to: body.email, score: session.score, riskLabel: riskBand.label, pdfBuffer });
-  } catch (err) {
-    return NextResponse.json({ error: (err as Error).message }, { status: 502 });
-  }
-
   const { error: updateError } = await supabase
     .from("scorecard_sessions")
     .update({ email: body.email })
     .eq("id", body.sessionId);
   if (updateError) {
-    // The email already sent successfully -- don't tell the visitor this
-    // failed when the thing they actually asked for (the email) worked.
-    // Log-worthy, not user-facing.
+    // Log-worthy, not user-facing -- the email send below still proceeds
+    // regardless.
     console.error(`Failed to record email on session ${body.sessionId}: ${updateError.message}`);
   }
 
   // Feeds the private thd-consulting-platform's marketing/lead-capture
   // service (Phase 8) -- same shared Supabase project, a separate table
-  // (consulting_lead_captures) this repo writes into but doesn't own or read
-  // back from. Best-effort: a failure here must never block the email
-  // the visitor actually asked for, which has already sent successfully
-  // by this point.
+  // (consulting_lead_captures) this repo writes into but doesn't own or
+  // read back from. Deliberately BEFORE the email send below, not
+  // after: sendSummaryEmail can throw and return early (e.g. Resend's
+  // sender domain isn't verified yet -- a real, currently-active
+  // condition, not hypothetical), and a visitor who submitted a real
+  // email address is still a real lead even when the email itself fails
+  // to send. The optimizer sibling repo had this exact bug -- caught by
+  // driving its real deployed API and finding zero rows landed -- fixed
+  // here proactively before it shipped, not after hitting the same
+  // failure independently.
   const { error: leadError } = await supabase.from("consulting_lead_captures").insert({
     source: "scorecard",
     email: body.email,
@@ -94,6 +93,12 @@ export async function POST(request: NextRequest) {
   });
   if (leadError) {
     console.error(`Failed to record consulting_lead_captures row for session ${body.sessionId}: ${leadError.message}`);
+  }
+
+  try {
+    await sendSummaryEmail({ to: body.email, score: session.score, riskLabel: riskBand.label, pdfBuffer });
+  } catch (err) {
+    return NextResponse.json({ error: (err as Error).message }, { status: 502 });
   }
 
   return NextResponse.json({ status: "sent" });
